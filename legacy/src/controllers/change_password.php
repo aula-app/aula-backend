@@ -18,6 +18,16 @@ $jwt = new JWT($instance->jwt_key, $db, $crypt, $syslog);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   $json = file_get_contents('php://input');
+
+  // The login that follows a password reset has not renewed the token yet.
+  $check_jwt = $jwt->check_jwt(true);
+  if (!$check_jwt || !$check_jwt["success"]) {
+    http_response_code(401);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => $check_jwt ? $check_jwt["error"] : 'JWT token is invalid']);
+    return;
+  }
+
   $payload = $jwt->payload();
   $user_id = $payload->user_id;
   $temp_pw = $payload->temp_pw;
@@ -41,11 +51,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     error_log('Error occurred while changing password for user ' . $user_id . ': ' . $e->getMessage());
   }
 
+  if (empty($users)) {
+    http_response_code(401);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'error' => 'user_not_found']);
+    return;
+  }
+
   if (!$temp_pw) {
     $pw = $users[0]['pw'];
-    $check_password = password_verify($password, $pw);
+    $check_password = password_verify((string) $password, (string) $pw);
   } else {
-    $check_password = hash_equals($users[0]['temp_pw'], $password);
+    // An emptied temp_pw must not match an empty password from a token issued before it was used.
+    $stored_temp_pw = (string) $users[0]['temp_pw'];
+    $check_password = $stored_temp_pw !== '' && hash_equals($stored_temp_pw, (string) $password);
     if ($check_password) {
       $stmt = $db->query('UPDATE ' . $db->au_users_basedata . ' SET temp_pw = "" WHERE id = :user_id');
       $db->bind(':user_id', $user_id); // blind index

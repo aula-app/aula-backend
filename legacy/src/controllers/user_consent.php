@@ -17,9 +17,14 @@ $syslog = new Systemlog($db);
 $user = new User($db, $crypt, $syslog);
 $jwt = new JWT($instance->jwt_key, $db, $crypt, $syslog);
 
-$check_jwt = $jwt->check_jwt();
-if ($check_jwt) {
+// Consents do not depend on the claims, and the frontend calls this without
+// its refresh handling.
+$check_jwt = $jwt->check_jwt(true);
+if (!!$check_jwt && $check_jwt["success"]) {
   $payload = $jwt->payload();
   $givenconsents = $user->checkHasUserGivenConsentsForUsage($payload->user_id);
   echo json_encode($givenconsents);
+} else {
+  http_response_code(401);
+  echo json_encode(['success' => false, 'error' => $check_jwt ? $check_jwt["error"] : 'JWT token is invalid']);
 }

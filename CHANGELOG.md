@@ -46,6 +46,7 @@
 ## ?
 
 - feat: expand Users::getUserBaseData with SSO info
+- fix: token handling in upload.php, user_consent.php and change_password.php
 
 ## v1.9.6
 
