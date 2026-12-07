@@ -75,7 +75,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   if ($check_password) {
     $user = new User($db, $crypt, $syslog);
     $user->setUserPW($user_id, $new_password);
-    if (!$temp_pw) {
+    // A BE.v2 session renews through the OAuth grant, never with a v1 token.
+    if (!$temp_pw || $jwt->is_oauth_token($jwt->bearer_token())) {
       header('Content-Type: application/json; charset=utf-8');
       echo json_encode(["success" => true]);
     } else {
