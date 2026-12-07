@@ -168,7 +168,7 @@ class TopicPhaseStartTest extends TestCase
             14
         );
         $this->assertTrue($result['success']);
-        $topicId = (int) $result['data'];
+        $topicId = (int) $result['data']['insert_id'];
         $this->insertedTopicIds[] = $topicId;
 
         $phaseStart = $this->readPhaseStart($topicId);
