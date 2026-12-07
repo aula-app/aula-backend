@@ -37,7 +37,7 @@ COPY --from=composer/composer:latest-bin /composer /usr/bin/composer
 COPY composer.json composer.lock ./
 # no --no-dev, we need dev to run tests
 # TODO: or mirror frontend container: volumify vendor, install on the fly
-RUN composer install --no-interaction --no-scripts --optimize-autoloader
+RUN composer install --no-interaction --no-scripts --optimize-autoloader --no-dev
 ARG DOCKER_TAG
 ENV APP_VERSION=$DOCKER_TAG
 
