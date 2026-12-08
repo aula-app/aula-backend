@@ -37,7 +37,8 @@ class MergeProposalController extends Controller
         private readonly MergeProposalApplier $applier,
         private readonly ListMergeProposalsUseCase $lister,
         private readonly RoomEnrolment $rooms,
-    ) {}
+    ) {
+    }
 
     /**
      * Replace the proposal and move the tenant to IDP_MIGRATION_REVIEWING.
@@ -190,19 +191,20 @@ class MergeProposalController extends Controller
      */
     private function pointsAtStandardRoom(array $decisions): bool
     {
-        foreach ($decisions as $decision) {
-            $localId = $decision['local_id'] ?? null;
+        $decisionLocalIds = array_filter(array_column($decisions, 'local_id'));
+        $standardRoomIds = DB::table('au_rooms')
+            ->whereIn('id', $decisionLocalIds)
+            ->where('type', RoomEnrolment::TYPE_STANDARD)
+            ->pluck('id')->all();
 
-            if ($localId === null || ! $this->rooms->isStandardRoom((int) $localId)) {
-                continue;
-            }
-
-            if (IdpMergeCandidate::where('id', $decision['id'])->value('kind') === MergeProposalBuilder::KIND_ROOM) {
-                return true;
-            }
+        $filteredDecisions = array_filter($decisions, fn ($d) => in_array($d['local_id'], $standardRoomIds, true));
+        if (empty($filteredDecisions)) {
+            return false;
         }
 
-        return false;
+        return IdpMergeCandidate::whereIn('id', array_column($filteredDecisions, 'id'))
+            ->where('kind', MergeProposalBuilder::KIND_ROOM)
+            ->exists();
     }
 
     /**
