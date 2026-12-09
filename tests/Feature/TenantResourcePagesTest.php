@@ -120,8 +120,8 @@ class TenantResourcePagesTest extends TestCase
             'sso_provider' => 'eduplaces',
         ]);
 
-        $this->assertFalse($received[13]); // ssoEnabled
-        $this->assertNull($received[14]);  // ssoProvider
+        $this->assertFalse($received[14]); // ssoEnabled
+        $this->assertNull($received[15]);  // ssoProvider
     }
 
     public function test_release_action_shows_the_new_setup_link_and_hides_itself(): void
