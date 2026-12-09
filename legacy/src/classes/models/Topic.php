@@ -138,7 +138,7 @@ class Topic
     $this->db->bind(':id', $topic_id); // bind topic id
     $topics = $this->db->resultSet();
     if (count($topics) < 1) {
-      $returnvalue['success'] = true; // set return value to false
+      $returnvalue['success'] = false; // set return value to false
       $returnvalue['error_code'] = 2; // error code - db error
       $returnvalue['data'] = false; // returned data
       $returnvalue['count'] = 0; // returned count of datasets
