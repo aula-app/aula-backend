@@ -104,6 +104,7 @@ it('fails when a tenant with the same instance code already exists', function ()
 });
 
 it('fails when a tenant with the same name already exists', function () {
+    cleanupTenant('OTH01');
     createTenantForImportTest([
         'name'            => 'Import School',
         'instance_code'   => 'OTH01',
@@ -126,6 +127,7 @@ it('fails when a tenant with the same name already exists', function () {
 });
 
 it('imports a tenant and creates the database and user', function () {
+    cleanupTenant('IMP01');
     $archive = makeTenantArchive();
 
     Process::fake(["'mysql'*" => Process::result()]);
