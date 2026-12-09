@@ -29,6 +29,7 @@ class CreateTenantUseCase
         string $admin2Email,
         ?string $adminPassword = null,
         ?string $apiBaseUrl = null,
+        ?string $apiFrontendUrl = null,
         ?bool $isNamePublic = null,
         ?string $contactInfo = null,
         ?int $schoolTypeId = null,
@@ -41,7 +42,7 @@ class CreateTenantUseCase
     ): Tenant {
         $jwtKey = Str::random(64);
         $apiBaseUrl ??= config('app.api_url');
-        $apiFrontendUrl = config('app.frontend_url');
+        $apiFrontendUrl ??= config('app.frontend_url');
         $admin1Secret = Str::random(64);
         $admin2Secret = Str::random(64);
 

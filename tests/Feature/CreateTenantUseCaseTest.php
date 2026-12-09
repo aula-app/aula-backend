@@ -30,6 +30,7 @@ class CreateTenantUseCaseTest extends TestCase
         $tenant = $this->execute(
             adminPassword: null,
             apiBaseUrl: 'https://uct01.example',
+            apiFrontendUrl: 'https://uct01.example',
             isNamePublic: false,
             contactInfo: 'Call the office',
             ssoEnabled: true,
