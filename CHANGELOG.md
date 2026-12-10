@@ -47,6 +47,7 @@
 
 - feat: expand Users::getUserBaseData with SSO info
 - fix: token handling in upload.php, user_consent.php and change_password.php
+- feat: BE.v2 access tokens that expired or were revoked answer `refresh_token`; a change to user level, roles or temporary password revokes the access tokens of that user
 
 ## v1.9.6
 

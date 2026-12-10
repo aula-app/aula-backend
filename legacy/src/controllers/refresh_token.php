@@ -18,9 +18,18 @@ $user = new User($db, $crypt, $syslog);
 $settings = new Settings($db, $crypt, $syslog);
 
 $jwt = new JWT($instance->jwt_key, $db, $crypt, $syslog);
+
+// A BE.v2 token renews through the OAuth refresh grant. Re-issuing it here
+// would hand out a v1 token that never expires.
+if ($jwt->is_oauth_token($jwt->bearer_token())) {
+  http_response_code(400);
+  echo json_encode(["success" => false, "error" => "oauth_token"]);
+  return;
+}
+
 $check_jwt = $jwt->check_jwt(true);
 
-if ($check_jwt["success"]) {
+if (!!$check_jwt && $check_jwt["success"]) {
   $jwt_payload = $jwt->payload();
 
   $new_payload = $user->getUserPayload($jwt_payload->user_id);

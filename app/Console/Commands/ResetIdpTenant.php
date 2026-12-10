@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Auth\AccessTokenRevocation;
 use App\Models\IdpWebhookEvent;
 use App\Models\LegacyUser;
 use App\Models\Tenant;
@@ -159,6 +160,7 @@ class ResetIdpTenant extends Command
 
             if (count($kept) !== count($roles)) {
                 DB::table('au_users_basedata')->where('id', $row->id)->update(['roles' => json_encode($kept)]);
+                AccessTokenRevocation::forUser((int) $row->id);
             }
         }
     }

@@ -51,6 +51,10 @@ class ResetPasswordForUserUseCase
         'pw_changed' => 0,
         'pw' => null
       ]);
+      // BE.v2 tokens do not follow the refresh_token flag
+      if (!$this->userModel->revokeOAuthTokens($userId)) {
+        throw new RuntimeException("Error revoking oauth access tokens");
+      }
       if ($user['email']) {
         $insertId = $this->addChangePasswordForUpdateAndScheduleSendEmail($user, $updaterId);
       }
