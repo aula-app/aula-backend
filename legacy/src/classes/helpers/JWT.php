@@ -80,8 +80,8 @@ class JWT
   }
 
   /**
-   * $ignore_refresh accepts a token whose claims are outdated. Expiry and
-   * revocation of a BE.v2 token are checked regardless.
+   * $ignore_refresh skips the v1 refresh flag. Expiry and revocation of a
+   * BE.v2 token are checked regardless.
    */
   public function check_token($token, $ignore_refresh = false)
   {
@@ -131,7 +131,7 @@ class JWT
     }
 
     if ($alg === "RS256") {
-      return $this->check_oauth_token($p, $ignore_refresh);
+      return $this->check_oauth_token($p);
     }
 
     if ($ignore_refresh) {
@@ -148,18 +148,16 @@ class JWT
   /**
    * State of a BE.v2 access token whose signature is already verified.
    * "refresh_token" tells the client to run the OAuth refresh grant.
+   * Outdated claims are not detected here: whatever changes them revokes
+   * the user's tokens, see User::revokeOAuthTokens.
    */
-  private function check_oauth_token($p, $ignore_refresh)
+  private function check_oauth_token($p)
   {
     if (!isset($p->exp) || !is_numeric($p->exp) || time() >= $p->exp) {
       return self::REFRESH;
     }
 
     if (!isset($p->jti) || !is_string($p->jti) || $this->is_oauth_token_revoked($p->jti)) {
-      return self::REFRESH;
-    }
-
-    if (!$ignore_refresh && $this->are_oauth_claims_stale($p)) {
       return self::REFRESH;
     }
 
@@ -181,32 +179,6 @@ class JWT
     }
 
     return !is_array($tokens) || count($tokens) < 1 || $tokens[0]['revoked'] != 0;
-  }
-
-  /**
-   * Whether the claims model.php authorizes with differ from the user row.
-   * Mirrors App\Auth\PassportJwtClaims\AulaClaims.
-   */
-  private function are_oauth_claims_stale($p)
-  {
-    try {
-      $this->db->query('SELECT userlevel, roles, temp_pw FROM ' . $this->db->au_users_basedata . ' WHERE hash_id = :hash_id');
-      $this->db->bind(':hash_id', $p->user_hash);
-      $users = $this->db->resultSet();
-    } catch (Throwable $t) {
-      error_log('Error occurred while reading claims of user ' . $p->user_hash . ': ' . $t->getMessage());
-      return true;
-    }
-
-    if (!is_array($users) || count($users) < 1) {
-      return true;
-    }
-
-    $user = $users[0];
-
-    return (int) $user['userlevel'] !== (int) ($p->user_level ?? -1)
-      || json_decode($user['roles'] ?: '[]') != ($p->roles ?? [])
-      || !empty($user['temp_pw']) !== (bool) ($p->temp_pw ?? false);
   }
 
   /**

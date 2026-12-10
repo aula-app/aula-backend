@@ -13,9 +13,9 @@ use Tests\TestCase;
 /**
  * BE.v1 accepting the RS256 access tokens BE.v2 issues.
  *
- * A signature alone is not enough: v1 has to refuse a token that expired, was
- * revoked, or carries claims the user row no longer matches, and answer
- * "refresh_token" so the frontend runs the OAuth refresh grant.
+ * A signature alone is not enough: v1 has to refuse a token that expired or
+ * was revoked, and answer "refresh_token" so the frontend runs the OAuth
+ * refresh grant. Whatever changes the claims revokes the user's tokens.
  */
 class JwtPassportTokenTest extends TestCase
 {
@@ -27,7 +27,13 @@ class JwtPassportTokenTest extends TestCase
 
     private const REFRESH = ['success' => false, 'error' => 'refresh_token'];
 
+    private const ROOM_HASH = 'jwtv2-room-hash';
+
     private \JWT $jwt;
+
+    private \User $legacyUser;
+
+    private \Database $db;
 
     private string $publicKeyPath;
 
@@ -41,8 +47,10 @@ class JwtPassportTokenTest extends TestCase
         file_put_contents($this->publicKeyPath, config('passport.public_key'));
 
         $instance = \InstanceConfig::createFromCode('TEST001');
-        $db = new \Database($instance);
-        $this->jwt = new \JWT($instance->jwt_key, $db, null, new \Systemlog($db), $this->publicKeyPath);
+        $this->db = new \Database($instance);
+        $syslog = new \Systemlog($this->db);
+        $this->jwt = new \JWT($instance->jwt_key, $this->db, null, $syslog, $this->publicKeyPath);
+        $this->legacyUser = new \User($this->db, null, $syslog);
 
         $this->makeUser();
     }
@@ -53,6 +61,7 @@ class JwtPassportTokenTest extends TestCase
             $ids = LegacyUser::where('username', self::USERNAME)->pluck('id');
             DB::table('oauth_access_tokens')->whereIn('user_id', $ids)->delete();
             LegacyUser::whereIn('id', $ids)->delete();
+            DB::table('au_rooms')->where('hash_id', self::ROOM_HASH)->delete();
         });
         @unlink($this->publicKeyPath);
 
@@ -106,40 +115,139 @@ class JwtPassportTokenTest extends TestCase
         $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
     }
 
-    public function test_changed_roles_ask_for_a_refresh(): void
+    public function test_setting_the_refresh_flag_revokes_passport_tokens(): void
     {
         $token = $this->issueToken();
 
-        $this->updateUser(['roles' => json_encode([['role' => 30, 'room' => 'room-hash']])]);
+        $this->legacyUser->setRefresh($this->userId(), true);
 
         $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
     }
 
-    public function test_a_changed_user_level_asks_for_a_refresh(): void
+    public function test_clearing_the_refresh_flag_keeps_passport_tokens(): void
     {
         $token = $this->issueToken();
 
-        $this->updateUser(['userlevel' => UserLevel::Admin->value]);
+        $this->legacyUser->setRefresh($this->userId(), false);
+
+        $this->assertSame(['success' => true], $this->jwt->check_token($token));
+    }
+
+    public function test_revoking_reaches_only_the_tokens_of_that_user(): void
+    {
+        $token = $this->issueToken();
+
+        $this->legacyUser->revokeOAuthTokens($this->userId() + 1);
+
+        $this->assertSame(['success' => true], $this->jwt->check_token($token));
+    }
+
+    public function test_a_changed_user_level_revokes_passport_tokens(): void
+    {
+        $token = $this->issueToken();
+
+        $result = $this->editUser(UserLevel::Admin);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
+    }
+
+    public function test_an_edit_that_keeps_the_user_level_keeps_passport_tokens(): void
+    {
+        $token = $this->issueToken();
+
+        $result = $this->editUser(UserLevel::User);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(['success' => true], $this->jwt->check_token($token));
+    }
+
+    public function test_patched_roles_revoke_passport_tokens(): void
+    {
+        $token = $this->issueToken();
+
+        $this->legacyUser->setUserRoles($this->userId(), json_encode([['role' => 30, 'room' => 'room-hash']]));
 
         $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
     }
 
-    public function test_a_new_temporary_password_asks_for_a_refresh(): void
+    public function test_a_password_reset_revokes_passport_tokens(): void
     {
+        require_once base_path('legacy/src/classes/usecases/users/ResetPasswordForUserUseCase.php');
+
         $token = $this->issueToken();
 
-        $this->updateUser(['temp_pw' => 'temp-123']);
+        $result = (new \ResetPasswordForUserUseCase($this->db, null, new \Systemlog($this->db)))
+            ->execute($this->userId(), 0);
 
+        $this->assertTrue($result['success']);
         $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
+    }
+
+    public function test_deleting_a_room_revokes_the_passport_tokens_of_its_members(): void
+    {
+        require_once base_path('legacy/src/classes/models/Room.php');
+
+        $roomId = self::$testTenant->run(fn () => DB::table('au_rooms')->insertGetId([
+            'room_name' => 'JWT room',
+            'hash_id' => self::ROOM_HASH,
+            'status' => 1,
+            'type' => 0,
+        ]));
+        $this->updateUser(['roles' => json_encode([['role' => 20, 'room' => self::ROOM_HASH]])]);
+        $token = $this->issueToken();
+
+        $result = (new \Room($this->db, null, new \Systemlog($this->db)))->deleteRoom($roomId);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(self::REFRESH, $this->jwt->check_token($token));
+    }
+
+    public function test_deleting_a_room_keeps_the_passport_tokens_of_everyone_else(): void
+    {
+        require_once base_path('legacy/src/classes/models/Room.php');
+
+        $roomId = self::$testTenant->run(fn () => DB::table('au_rooms')->insertGetId([
+            'room_name' => 'JWT room',
+            'hash_id' => self::ROOM_HASH,
+            'status' => 1,
+            'type' => 0,
+        ]));
+        $token = $this->issueToken();
+
+        $result = (new \Room($this->db, null, new \Systemlog($this->db)))->deleteRoom($roomId);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(['success' => true], $this->jwt->check_token($token));
     }
 
     /**
-     * A token issued after the change carries the new claims and passes, with
-     * no flag to clear on the user row.
+     * Revoking must not end the session: the refresh grant still answers, and
+     * with the claims as they are now.
      */
-    public function test_a_token_issued_after_the_change_is_accepted(): void
+    public function test_the_refresh_grant_renews_a_revoked_token_with_current_claims(): void
     {
-        $this->updateUser(['roles' => json_encode([['role' => 30, 'room' => 'room-hash']])]);
+        $tokens = $this->issueTokens();
+
+        $this->editUser(UserLevel::Admin);
+
+        $renewed = $this->post('/api/v2/oauth/token', [
+            'grant_type' => 'refresh_token',
+            'client_id' => self::$client->id,
+            'refresh_token' => $tokens['refresh_token'],
+        ], ['aula-instance-code' => 'TEST001'])->assertOk()->json('access_token');
+
+        $this->assertSame(UserLevel::Admin->value, $this->claims($renewed)['user_level']);
+        $this->assertSame(['success' => true], $this->jwt->check_token($renewed));
+    }
+
+    /**
+     * The claims are not compared with the user row on every request.
+     */
+    public function test_a_token_issued_after_the_revocation_is_accepted(): void
+    {
+        $this->issueToken();
+        $this->legacyUser->setRefresh($this->userId(), true);
 
         $this->assertSame(['success' => true], $this->jwt->check_token($this->issueToken()));
     }
@@ -158,21 +266,17 @@ class JwtPassportTokenTest extends TestCase
     }
 
     /**
-     * user_consent.php ignores outdated claims, never a dead session.
+     * $ignore_refresh is about the v1 flag. A dead session stays dead.
      */
-    public function test_ignoring_the_refresh_accepts_outdated_claims_only(): void
+    public function test_ignoring_the_refresh_never_accepts_a_dead_session(): void
     {
         $token = $this->issueToken();
         $expired = $this->resign($token, ['exp' => time() - 60]);
 
-        $this->updateUser(['userlevel' => UserLevel::Admin->value]);
-
         $this->assertSame(['success' => true], $this->jwt->check_token($token, true));
         $this->assertSame(self::REFRESH, $this->jwt->check_token($expired, true));
 
-        self::$testTenant->run(fn () => DB::table('oauth_access_tokens')
-            ->where('id', $this->claims($token)['jti'])
-            ->update(['revoked' => true]));
+        $this->legacyUser->setRefresh($this->userId(), true);
 
         $this->assertSame(self::REFRESH, $this->jwt->check_token($token, true));
     }
@@ -238,12 +342,40 @@ class JwtPassportTokenTest extends TestCase
 
     private function issueToken(): string
     {
+        return $this->issueTokens()['access_token'];
+    }
+
+    /**
+     * @return array{access_token: string, refresh_token: string}
+     */
+    private function issueTokens(): array
+    {
         return $this->post('/api/v2/oauth/token', [
             'grant_type' => 'password',
             'client_id' => self::$client->id,
             'username' => self::USERNAME,
             'password' => self::PASSWORD,
-        ], ['aula-instance-code' => 'TEST001'])->assertOk()->json('access_token');
+        ], ['aula-instance-code' => 'TEST001'])->assertOk()->json();
+    }
+
+    private function userId(): int
+    {
+        return (int) self::$testTenant->run(fn () => LegacyUser::where('username', self::USERNAME)->value('id'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function editUser(UserLevel $level): array
+    {
+        return $this->legacyUser->editUser(
+            $this->userId(),
+            self::USERNAME,
+            self::USERNAME,
+            self::USERNAME,
+            '',
+            $level->value,
+        );
     }
 
     /**

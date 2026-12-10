@@ -1448,6 +1448,32 @@ class User
     } catch (Exception $e) {
       error_log('Error occurred while setting refresh toke for user ' . $user_id . ' to ' . $refresh_value . ': ' . $e->getMessage());
     }
+
+    if ($refresh_value) {
+      $this->revokeOAuthTokens($user_id);
+    }
+  }
+
+  /**
+   * Revokes the BE.v2 access tokens of a user. JWT::check_jwt answers
+   * "refresh_token" for them and the OAuth refresh grant issues a token with
+   * the current claims. Call it after every change to userlevel, roles or temp_pw.
+   * Returns false when the tokens could not be revoked.
+   */
+  public function revokeOAuthTokens($user_id)
+  {
+    $user_id = $this->converters->checkUserId($user_id); // checks user id and converts user id to db user id if necessary (when user hash id was passed)
+
+    try {
+      $this->db->query('UPDATE oauth_access_tokens SET revoked = 1 WHERE user_id = :user_id AND revoked = 0');
+      $this->db->bind(':user_id', $user_id);
+      $this->db->execute();
+    } catch (Throwable $t) {
+      error_log('Error occurred while revoking oauth access tokens of user ' . $user_id . ': ' . $t->getMessage());
+      return false;
+    }
+
+    return true;
   }
 
   public function getUserPayload($user_id)
@@ -2040,6 +2066,8 @@ class User
     /*   send change password email to verify */
     /* } */
 
+    $previous_userlevel = $this->getUserLevel($user_id)['data'];
+
     $stmt = $this->db->query('UPDATE ' . $this->db->au_users_basedata . ' SET userlevel = :userlevel, realname = :realname , displayname= :displayname, username= :username, about_me= :about_me, position= :position, email = :email, last_update= NOW(), updater_id= :updater_id, status= :status WHERE id= :userid');
     // bind all VALUES
     $this->db->bind(':username', trim($username));
@@ -2062,6 +2090,10 @@ class User
     }
 
     if (!$err) {
+      // userlevel is a token claim
+      if ((int) $previous_userlevel !== (int) $userlevel) {
+        $this->setRefresh($user_id, true);
+      }
       $this->syslog->addSystemEvent(0, "Edited user " . $user_id . " by " . $updater_id, 0, "", 1);
       $returnvalue['success'] = true; // set return value
       $returnvalue['error_code'] = 0; // error code
@@ -2233,6 +2265,7 @@ class User
     $this->db->execute();
     $this->db->commitTransaction();
 
+    $this->setRefresh($user_id, true);
   }
 
 
@@ -2246,6 +2279,7 @@ class User
 
     try {
       $action = $this->db->execute(); // do the query
+      $this->setRefresh($user_id, true);
       $returnvalue['success'] = true; // set return value
       $returnvalue['error_code'] = 0; // db error code
       $returnvalue['data'] = 1; // returned data
