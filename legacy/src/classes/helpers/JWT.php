@@ -20,15 +20,24 @@ function base64_url_decode($data) {
 
 class JWT
 {
-  private $key;
+  private const REFRESH = ["success" => false, "error" => "refresh_token"];
 
-  public function __construct($key, $db, $crypt, $syslog)
+  private $key;
+  private $db;
+  private $crypt;
+  private $syslog;
+  private $user;
+  private $oauth_public_key_path;
+  private $checked_payload = null;
+
+  public function __construct($key, $db, $crypt, $syslog, $oauth_public_key_path = null)
   {
     $this->key = ($key);
     $this->db = $db;
     $this->crypt = $crypt;
     $this->syslog = $syslog;
     $this->user = new User($db, $crypt, $syslog);
+    $this->oauth_public_key_path = $oauth_public_key_path ?? __DIR__ . '/../../../config/oauth-public.key';
   }
 
   public function gen_jwt($user): string
@@ -55,101 +64,169 @@ class JWT
 
   public function check_jwt($ignore_refresh = false)
   {
-    $secret = $this->key;
-    $headers = apache_request_headers();
-    $authHeader = $headers['authorization'] ?? $headers['Authorization'];
+    $this->checked_payload = null;
 
-    if (isset($authHeader)) {
-      $matches = array();
-      preg_match('/Bearer (.*)/', $authHeader, $matches);
-      if (isset($matches[1])) {
-        $token = $matches[1];
-
-        $tokenParts = explode('.', $token);
-        $header = base64_decode($tokenParts[0]);
-        $payload = base64_decode($tokenParts[1]);
-        $signature_provided = $tokenParts[2];
-        $base64_url_header = base64_url_encode($header);
-        $base64_url_payload = base64_url_encode($payload);
-        $data_signed = $base64_url_header . "." . $base64_url_payload;
-
-        // determine signing algorithm based on JWT alg claim
-        if (json_decode($header)->alg === "HS512") {
-          $signature = hash_hmac('sha512', $data_signed, $secret, true);
-          $base64_url_signature = base64_url_encode($signature);
-          $valid_signature = $signature_provided == $base64_url_signature;
-        } elseif (json_decode($header)->alg === "RS256") {
-          $valid_signature = $this->verifyRS256JWT($data_signed, $signature_provided);
-        } else {
-          return ["success" => false, "error" => "unsupported_signing_algorithm"];
-        }
-
-        if ($valid_signature) {
-          $p = json_decode($payload);
-
-          // Check if user exists in database
-          $userBaseData = $this->user->getUserBaseData($p->user_hash);
-          if (!$userBaseData['success'] || !$userBaseData['data']) {
-            return ["success" => false, "error" => "user_not_found"];
-          }
-
-          $userData = $userBaseData['data'];
-
-          // Check if user is active
-          if ($userData['status'] != 1) { // 1 = active status
-            return ["success" => false, "error" => "user_not_active"];
-          }
-
-          if ($ignore_refresh) {
-            return ["success" => true];
-          }
-
-          $refresh = $this->user->checkRefresh($p->user_hash);
-
-          if ($refresh) {
-            return ["success" => false, "error" => "refresh_token"];
-          } else {
-            return ["success" => true];
-          }
-        } else {
-          return ["success" => false, "error" => "invalid_signature"];
-        }
-      } else {
-        return false;
-      }
+    $token = $this->bearer_token();
+    if ($token === null) {
+      return false;
     }
+
+    $result = $this->check_token($token, $ignore_refresh);
+    if ($result["success"]) {
+      $this->checked_payload = json_decode(base64_url_decode(explode('.', $token)[1]));
+    }
+
+    return $result;
   }
 
+  /**
+   * $ignore_refresh skips the v1 refresh flag. Expiry and revocation of a
+   * BE.v2 token are checked regardless.
+   */
+  public function check_token($token, $ignore_refresh = false)
+  {
+    $tokenParts = explode('.', (string) $token);
+    if (count($tokenParts) !== 3) {
+      return ["success" => false, "error" => "invalid_token"];
+    }
+
+    [$header_encoded, $payload_encoded, $signature_provided] = $tokenParts;
+    $header = json_decode(base64_url_decode($header_encoded));
+    $p = json_decode(base64_url_decode($payload_encoded));
+    if (!is_object($header) || !is_object($p)) {
+      return ["success" => false, "error" => "invalid_token"];
+    }
+
+    $data_signed = $header_encoded . "." . $payload_encoded;
+    $alg = $header->alg ?? null;
+
+    // determine signing algorithm based on JWT alg claim
+    if ($alg === "HS512") {
+      $signature = base64_url_encode(hash_hmac('sha512', $data_signed, $this->key, true));
+      $valid_signature = hash_equals($signature, $signature_provided);
+    } elseif ($alg === "RS256") {
+      $valid_signature = $this->verifyRS256JWT($data_signed, $signature_provided);
+    } else {
+      return ["success" => false, "error" => "unsupported_signing_algorithm"];
+    }
+
+    if (!$valid_signature) {
+      return ["success" => false, "error" => "invalid_signature"];
+    }
+
+    $user_hash = $p->user_hash ?? null;
+    if (!is_string($user_hash) || $user_hash === '') {
+      return ["success" => false, "error" => "user_not_found"];
+    }
+
+    // Check if user exists in database
+    $userBaseData = $this->user->getUserBaseData($user_hash);
+    if (!$userBaseData['success'] || !$userBaseData['data']) {
+      return ["success" => false, "error" => "user_not_found"];
+    }
+
+    // Check if user is active
+    if ($userBaseData['data']['status'] != 1) { // 1 = active status
+      return ["success" => false, "error" => "user_not_active"];
+    }
+
+    if ($alg === "RS256") {
+      return $this->check_oauth_token($p);
+    }
+
+    if ($ignore_refresh) {
+      return ["success" => true];
+    }
+
+    if ($this->user->checkRefresh($user_hash)) {
+      return self::REFRESH;
+    }
+
+    return ["success" => true];
+  }
+
+  /**
+   * State of a BE.v2 access token whose signature is already verified.
+   * "refresh_token" tells the client to run the OAuth refresh grant.
+   * Outdated claims are not detected here: whatever changes them revokes
+   * the user's tokens, see User::revokeOAuthTokens.
+   */
+  private function check_oauth_token($p)
+  {
+    if (!isset($p->exp) || !is_numeric($p->exp) || time() >= $p->exp) {
+      return self::REFRESH;
+    }
+
+    if (!isset($p->jti) || !is_string($p->jti) || $this->is_oauth_token_revoked($p->jti)) {
+      return self::REFRESH;
+    }
+
+    return ["success" => true];
+  }
+
+  /**
+   * A token without a row counts as revoked, as it does in BE.v2.
+   */
+  private function is_oauth_token_revoked($token_id)
+  {
+    try {
+      $this->db->query('SELECT revoked FROM oauth_access_tokens WHERE id = :id');
+      $this->db->bind(':id', $token_id);
+      $tokens = $this->db->resultSet();
+    } catch (Throwable $t) {
+      error_log('Error occurred while reading oauth access token: ' . $t->getMessage());
+      return true;
+    }
+
+    return !is_array($tokens) || count($tokens) < 1 || $tokens[0]['revoked'] != 0;
+  }
+
+  /**
+   * Payload of the bearer token, or null unless check_jwt accepted it.
+   */
   public function payload()
   {
-    $secret = $this->key;
-    $headers = apache_request_headers();
-    $authHeader = $headers['authorization'] ?? $headers['Authorization'];
+    return $this->checked_payload;
+  }
 
-    if ($this->check_jwt()) {
-      $matches = array();
-      preg_match('/Bearer (.*)/', $authHeader, $matches);
-      if (isset($matches[1])) {
-        $token = $matches[1];
-        $tokenParts = explode('.', $token);
-        $payload = base64_decode($tokenParts[1]);
-        return json_decode($payload);
-      }
+  /**
+   * Whether the token was issued by BE.v2. Routing only, verifies nothing.
+   */
+  public function is_oauth_token($token)
+  {
+    $header = json_decode(base64_url_decode(explode('.', (string) $token)[0]));
+
+    return is_object($header) && ($header->alg ?? null) === "RS256";
+  }
+
+  public function bearer_token()
+  {
+    $headers = apache_request_headers();
+    $authHeader = $headers['authorization'] ?? $headers['Authorization'] ?? null;
+    if (!is_string($authHeader)) {
+      return null;
     }
+
+    $matches = array();
+    preg_match('/Bearer (.*)/', $authHeader, $matches);
+
+    return $matches[1] ?? null;
   }
 
   function verifyRS256JWT($data_signed, $signature) {
     $signature = base64_url_decode($signature);
 
-    $publicKey = file_get_contents(__DIR__ . '/../../../config/oauth-public.key');
+    $publicKey = @file_get_contents($this->oauth_public_key_path);
+    if ($publicKey === false) {
+        error_log('OAuth public key is not readable: ' . $this->oauth_public_key_path);
+        return false;
+    }
+
     $publicKeyResource = openssl_pkey_get_public($publicKey);
     if (!$publicKeyResource) {
         return false;
     }
 
-    $result = openssl_verify($data_signed, $signature, $publicKeyResource, OPENSSL_ALGO_SHA256);
-    openssl_free_key($publicKeyResource);
-
-    return $result === 1;
+    return openssl_verify($data_signed, $signature, $publicKeyResource, OPENSSL_ALGO_SHA256) === 1;
   }
 }
