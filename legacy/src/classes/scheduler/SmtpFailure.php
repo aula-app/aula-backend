@@ -3,10 +3,19 @@
 class SmtpFailure
 {
   /**
-   * A 4xx reply or a connection problem is temporary. Only a 5xx reply from the server is final.
+   * True only if pausing all email delivery attempts is necessary.
    */
-  public static function isTemporary(string $message): bool
+  public static function isRateLimited(string $message): bool
   {
-    return preg_match('/code: (\d)\d\d\b/', $message, $matches) !== 1 || $matches[1] !== '5';
+    return preg_match('/Max [0-9]+ messages per hour/', $message);
+
+  }
+  /**
+   * True if the error is terminal (no pure retry would resolve the issue).
+   *
+   */
+  public static function isTerminal(string $message): bool
+  {
+    return preg_match('/Domain not found/', $message);
   }
 }

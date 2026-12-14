@@ -66,18 +66,18 @@ class EmailBudgetTest extends TestCase
         $this->assertTrue((new \EmailBudget(7, $this->pauseFile))->tryConsume(true));
     }
 
-    public function test_rate_limit_and_connection_failures_are_temporary(): void
+    public function test_rate_limit_failure(): void
     {
         $rateLimited = 'Failed to add recipient: a@example.org [SMTP: Invalid response code received from server (code: 450, response: 4.7.1 <a@example.org>: Recipient address rejected: Max 500 messages per hour)]';
 
-        $this->assertTrue(\SmtpFailure::isTemporary($rateLimited));
-        $this->assertTrue(\SmtpFailure::isTemporary('Failed to connect to smtp.example.org:587'));
+        $this->assertTrue(\SmtpFailure::isRateLimited($rateLimited));
     }
 
-    public function test_permanent_rejection_is_not_temporary(): void
+    public function test_non_rate_limit_failures(): void
     {
         $rejected = 'Failed to add recipient: a@example.org [SMTP: Invalid response code received from server (code: 550, response: 5.1.1 User unknown)]';
 
-        $this->assertFalse(\SmtpFailure::isTemporary($rejected));
+        $this->assertFalse(\SmtpFailure::isRateLimited($rejected));
+        $this->assertFalse(\SmtpFailure::isRateLimited('Failed to connect to smtp.example.org:587'));
     }
 }

@@ -85,6 +85,7 @@ class SendEmailHandler extends CommandHandler
       $errorMessage = $mail->getMessage();
       error_log("[{$this->db->code}] sendEmail command {$command['id']} failed: {$errorMessage}");
 
+      // only pause if we're sure that fixing the error needs global email pausing
       if (SmtpFailure::isTemporary($errorMessage)) {
         $this->budget?->pause();
       }
@@ -98,15 +99,13 @@ class SendEmailHandler extends CommandHandler
 
   private function isRetryable(string $errorMessage): bool
   {
-    // rate limit: retry, whatever code the server uses for it
-    if (preg_match('/Max [0-9]+ messages per hour/', $errorMessage)) {
+    if (SmtpFailure::isTemporary($errorMessage)) {
       return true;
     }
-    // the error is terminal (not retryable)
-    if (preg_match('/Domain not found/', $errorMessage)) {
+    if (SmtpFailure::isTerminal($errorMessage)) {
       return false;
     }
-    // anything unknown, better retry than risk the delivery
+    // anything unknown, better mark for retry than risk the delivery
     return true;
   }
 
