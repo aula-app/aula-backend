@@ -6,8 +6,9 @@ require_once "Mail.php";
 class SendEmailHandler extends CommandHandler
 {
   protected $smtp;
+  protected ?EmailBudget $budget = null;
 
-  public static function createWith($db, $crypt, $syslog): SendEmailHandler
+  public static function createWith($db, $crypt, $syslog, ?EmailBudget $budget = null): SendEmailHandler
   {
     global $email_host;
     global $email_port;
@@ -23,10 +24,11 @@ class SendEmailHandler extends CommandHandler
 
     $instance = new SendEmailHandler($db, $crypt, $syslog);
     $instance->smtp = Mail::factory('smtp', $smtpParams);
+    $instance->budget = $budget;
     return $instance;
   }
 
-  protected function execute($command): mixed
+  protected function execute(array $command): mixed
   {
     $content = "text/html; charset=utf-8";
     $mime = "1.0";
@@ -43,6 +45,10 @@ class SendEmailHandler extends CommandHandler
       $username,
       $secret
     ] = explode(";", $command['parameters']);
+
+    if ($this->budget !== null && !$this->budget->tryConsume($emailType === "userCreated")) {
+      return ['success' => false, 'error_code' => self::DEFERRED, 'error' => 'No email budget left in this run'];
+    }
 
     switch ($emailType) {
       case "userCreated":
@@ -76,13 +82,34 @@ class SendEmailHandler extends CommandHandler
 
     $mail = $this->smtp->send($email, $headers, $email_body);
     if (PEAR::isError($mail)) {
-      error_log("[{$this->db->code}] sendEmail command {$command['id']} failed: " . $mail->getMessage());
-      return (new ResponseBuilder())->error(1, $mail->getMessage());
+      $errorMessage = $mail->getMessage();
+      error_log("[{$this->db->code}] sendEmail command {$command['id']} failed: {$errorMessage}");
+
+      // only pause if we're sure that fixing the error needs global email pausing
+      if (SmtpFailure::isTemporary($errorMessage)) {
+        $this->budget?->pause();
+      }
+
+      $isRetryable = $this->isRetryable($errorMessage);
+      return (new ResponseBuilder())->error($isRetryable ? self::RETRY : self::DROP, $errorMessage);
     }
+
     return (new ResponseBuilder())->success(true);
   }
 
-  protected function isValid(mixed $command): bool
+  private function isRetryable(string $errorMessage): bool
+  {
+    if (SmtpFailure::isTemporary($errorMessage)) {
+      return true;
+    }
+    if (SmtpFailure::isTerminal($errorMessage)) {
+      return false;
+    }
+    // anything unknown, better mark for retry than risk the delivery
+    return true;
+  }
+
+  protected function isValid(array $command): bool
   {
     $parts = explode(";", $command['parameters'] ?? '');
     if (count($parts) !== 5) {

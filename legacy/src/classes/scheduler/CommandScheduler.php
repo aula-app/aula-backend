@@ -16,14 +16,14 @@ class CommandSchedulerForInstance
   private $commandDispatcherForInstance;
   private $code;
 
-  public function __construct(protected InstanceConfig $instance)
+  public function __construct(protected InstanceConfig $instance, ?EmailBudget $emailBudget = null)
   {
     $db = new Database($instance);
     $crypt = new Crypt();
     $syslog = new Systemlog($db);
     $this->code = $instance->code;
     $this->commandModelForInstance = new Command($db, $crypt, $syslog);
-    $this->commandDispatcherForInstance = new CommandDispatcher($db, $crypt, $syslog);
+    $this->commandDispatcherForInstance = new CommandDispatcher($db, $crypt, $syslog, $emailBudget);
   }
 
   public function dispatchAllDueCommands(): void
@@ -48,12 +48,15 @@ class CommandSchedulerForInstance
     $this->commandDispatcherForInstance->closeDb();
   }
 
-  protected function getDueCommands()
+  /**
+  * @return array|null either array of pending commands or null on error fetching the due commands
+  **/
+  protected function getDueCommands(): array|null
   {
     $dueCommandsResult = $this->commandModelForInstance->getDueCommands();
     if ($dueCommandsResult === null || $dueCommandsResult['error_code'] != 0) {
       error_log("[{$this->code}] ERROR Due commands: " . json_encode($dueCommandsResult));
-      return;
+      return null;
     }
 
     $commands = $dueCommandsResult['data'];
@@ -70,9 +73,10 @@ class CommandScheduler
   public function dispatchDueCommands(): void
   {
     $instances = InstanceConfig::findAll();
+    $emailBudget = EmailBudget::fromConfig();
     foreach ($instances as $code => $instance) {
       try {
-        $forInstance = new CommandSchedulerForInstance($instance);
+        $forInstance = new CommandSchedulerForInstance($instance, $emailBudget);
         $forInstance->dispatchAllDueCommands();
       } catch (Throwable $exc) {
         error_log("[{$code}] ERROR Dispatching all due commands for a single instance. " . $exc->getMessage());
