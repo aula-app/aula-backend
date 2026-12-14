@@ -17,7 +17,12 @@ Thank you for your interest. See contribution guidelines at [`CONTRIBUTION.md`](
 
 ## Development
 
-### Running
+### Running Backend and Frontend
+
+Clone aula Frontend next to Backend, and follow
+[Frontend's GETSTARTED.md](https://github.com/aula-app/aula-frontend/blob/main/docs/GETSTARTED.md).
+
+### Running Backend standalone
 
 Requirements:
 
@@ -32,10 +37,8 @@ make prepare-legacy-local
 cp .env.example .env
 # and edit .env
 # for use with mariadb from docker compose, set DB_PORT=3307
-# TODO: edit APP_URL and MANAGER_URL to localhost
 
 composer install
-TODO
 # Generate keypair for oauth
 php artisan passport:keys -q
 ```

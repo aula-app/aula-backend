@@ -35,7 +35,6 @@ class AddAllCSVPestTest extends TestCase
         $this->ensureTestTenantExists();
 
         // Get instance code from environment variable, default to 'SINGLE'
-        // TODO move to CreatesTestTenant
         $this->instanceCode = 'TEST001';
 
         // Load legacy classes
