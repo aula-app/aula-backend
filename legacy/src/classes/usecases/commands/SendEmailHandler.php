@@ -6,8 +6,9 @@ require_once "Mail.php";
 class SendEmailHandler extends CommandHandler
 {
   protected $smtp;
+  protected ?EmailBudget $budget = null;
 
-  public static function createWith($db, $crypt, $syslog): SendEmailHandler
+  public static function createWith($db, $crypt, $syslog, ?EmailBudget $budget = null): SendEmailHandler
   {
     global $email_host;
     global $email_port;
@@ -23,6 +24,7 @@ class SendEmailHandler extends CommandHandler
 
     $instance = new SendEmailHandler($db, $crypt, $syslog);
     $instance->smtp = Mail::factory('smtp', $smtpParams);
+    $instance->budget = $budget;
     return $instance;
   }
 
@@ -43,6 +45,10 @@ class SendEmailHandler extends CommandHandler
       $username,
       $secret
     ] = explode(";", $command['parameters']);
+
+    if ($this->budget !== null && !$this->budget->tryConsume($emailType === "userCreated")) {
+      return ['success' => false, 'error_code' => self::DEFERRED, 'error' => 'No email budget left in this run'];
+    }
 
     switch ($emailType) {
       case "userCreated":
@@ -79,8 +85,12 @@ class SendEmailHandler extends CommandHandler
       $errorMessage = $mail->getMessage();
       error_log("[{$this->db->code}] sendEmail command {$command['id']} failed: {$errorMessage}");
 
+      if (SmtpFailure::isTemporary($errorMessage)) {
+        $this->budget?->pause();
+      }
+
       $isRetryable = $this->isRetryable($errorMessage);
-      return (new ResponseBuilder())->error($isRetryable ? 1 : 2, $errorMessage);
+      return (new ResponseBuilder())->error($isRetryable ? self::RETRY : self::DROP, $errorMessage);
     }
 
     return (new ResponseBuilder())->success(true);

@@ -11,6 +11,11 @@ enum CommandStatus: int
 
 abstract class CommandHandler
 {
+  // error codes returned by execute()
+  public const RETRY = 1;
+  public const DROP = 2;
+  public const DEFERRED = 3;
+
   private $commandModel;
 
   public function __construct(protected $db, protected $crypt, protected $syslog)
@@ -47,7 +52,10 @@ abstract class CommandHandler
       if ($returnValue['error_code'] == 0) {
         $this->commandModel->setCommandStatus($id, CommandStatus::SUCCESS->value);
         $this->commandModel->setActiveStatus($id, 0);
-      } elseif ($returnValue['error_code'] == 1) {
+      } elseif ($returnValue['error_code'] == self::DEFERRED) {
+        // not attempted, stays due
+        return;
+      } elseif ($returnValue['error_code'] == self::RETRY) {
         $this->commandModel->setCommandStatus($id, CommandStatus::EXECUTION_FAILURE->value);
         error_log("[{$this->db->code}] Command execution FAILED(retry) " . json_encode($returnValue));
         $this->commandModel->backoffCommand($command);

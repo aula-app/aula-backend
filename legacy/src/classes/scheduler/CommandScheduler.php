@@ -16,14 +16,14 @@ class CommandSchedulerForInstance
   private $commandDispatcherForInstance;
   private $code;
 
-  public function __construct(protected InstanceConfig $instance)
+  public function __construct(protected InstanceConfig $instance, ?EmailBudget $emailBudget = null)
   {
     $db = new Database($instance);
     $crypt = new Crypt();
     $syslog = new Systemlog($db);
     $this->code = $instance->code;
     $this->commandModelForInstance = new Command($db, $crypt, $syslog);
-    $this->commandDispatcherForInstance = new CommandDispatcher($db, $crypt, $syslog);
+    $this->commandDispatcherForInstance = new CommandDispatcher($db, $crypt, $syslog, $emailBudget);
   }
 
   public function dispatchAllDueCommands(): void
@@ -73,9 +73,10 @@ class CommandScheduler
   public function dispatchDueCommands(): void
   {
     $instances = InstanceConfig::findAll();
+    $emailBudget = EmailBudget::fromConfig();
     foreach ($instances as $code => $instance) {
       try {
-        $forInstance = new CommandSchedulerForInstance($instance);
+        $forInstance = new CommandSchedulerForInstance($instance, $emailBudget);
         $forInstance->dispatchAllDueCommands();
       } catch (Throwable $exc) {
         error_log("[{$code}] ERROR Dispatching all due commands for a single instance. " . $exc->getMessage());

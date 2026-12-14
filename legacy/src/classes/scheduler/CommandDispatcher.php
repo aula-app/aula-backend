@@ -5,12 +5,14 @@ global $baseClassDir;
 foreach (glob($baseClassDir . "./usecases/commands/*.php") as $file) {
   require_once $file;
 }
+require_once __DIR__ . '/EmailBudget.php';
+require_once __DIR__ . '/SmtpFailure.php';
 
 class CommandDispatcher
 {
   private $commandHandlers;
 
-  public function __construct(private Database $db, private $crypt, private $syslog)
+  public function __construct(private Database $db, private $crypt, private $syslog, private ?EmailBudget $emailBudget = null)
   {
     $this->commandHandlers = [
       // 0-9 - instance related
@@ -21,7 +23,7 @@ class CommandDispatcher
       // 10-19 - user related
       10 => null, # TBD
       11 => function () {
-        return SendEmailHandler::createWith($this->db, $this->crypt, $this->syslog);
+        return SendEmailHandler::createWith($this->db, $this->crypt, $this->syslog, $this->emailBudget);
       },
       15 => null, # TBD
       // 20-29 - group related

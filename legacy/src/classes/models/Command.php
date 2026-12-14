@@ -59,7 +59,7 @@ class Command
      * @return mixed commands list (associative array) with commands that are due right now
      */
     try {
-      $this->db->query('SELECT * FROM au_commands WHERE active = 1 AND date_start <= NOW()');
+      $this->db->query('SELECT * FROM au_commands WHERE active = 1 AND date_start <= NOW() ORDER BY date_start, id');
       return $this->responseBuilder->success($this->db->resultSet());
     } catch (Throwable $e) {
       error_log("getDueCommands ERROR {$e->getMessage()}");
@@ -320,23 +320,25 @@ class Command
     }
   }// end function
 
-  public function backoffCommand(mixed $command)
+  public const MAX_RETRY_AGE_SECONDS = 2 * 24 * 60 * 60;
+
+  /**
+   * Postpones the command by twice its age. Deactivates it once it is older than MAX_RETRY_AGE_SECONDS.
+   * The age is computed in SQL, PHP and the database can run in different timezones.
+   */
+  public function backoffCommand(array $command): void
   {
-    $now = new DateTimeImmutable('now');
-    $created = new DateTimeImmutable($command['created']);
-    $delay = max(1, $now->getTimestamp() - $created->getTimestamp());
-    $newDateStart = $now->modify('+' . (2 * $delay) . ' seconds');
-
-    if ($now->getTimestamp() - $created->getTimestamp() > 2 * 24 * 60 * 60) {
-      // stop if retrying over 2 days
-      return $this->setActiveStatus($command['id'], 0, 0);
-    } else {
-      $this->db->query("UPDATE {$this->db->au_commands} SET date_start = :new_date_start, last_update = NOW() WHERE id = :command_id");
-      $this->db->bind(':new_date_start', $newDateStart->getTimestamp());
-      $this->db->bind(':command_id', $command['id']);
-    }
-
-    $this->db->execute(); // do the query
+    $this->db->query(<<<EOD
+      UPDATE {$this->db->au_commands}
+      SET
+        active = IF(TIMESTAMPDIFF(SECOND, created, NOW()) > :max_age, 0, active),
+        date_start = NOW() + INTERVAL GREATEST(1, 2 * TIMESTAMPDIFF(SECOND, created, NOW())) SECOND,
+        last_update = NOW()
+      WHERE id = :command_id
+    EOD);
+    $this->db->bind(':max_age', self::MAX_RETRY_AGE_SECONDS);
+    $this->db->bind(':command_id', intval($command['id']));
+    $this->db->execute();
   }
 
   public function deleteCommand($command_id, $updater_id = 0)
