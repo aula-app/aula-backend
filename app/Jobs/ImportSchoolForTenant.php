@@ -33,7 +33,15 @@ class ImportSchoolForTenant implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /** Below `retry_after` of the queue connection, see config/queue.php. */
+    public const int TIMEOUT_SECONDS = 900;
+
+    /** Between TIMEOUT_SECONDS and `retry_after`: a killed worker cannot release its lock. */
+    public const int LOCK_SECONDS = 930;
+
     public int $tries = 3;
+
+    public int $timeout = self::TIMEOUT_SECONDS;
 
     /** @var list<int> */
     public array $backoff = [30, 120];
@@ -43,16 +51,18 @@ class ImportSchoolForTenant implements ShouldQueue
     ) {}
 
     /**
-     * Get the middleware the job should pass through.
+     * One import per tenant at a time. A delivery that finds one running is
+     * dropped, not released: the running import covers it, and a release would
+     * spend an attempt and end in failed().
      *
-     * @return array<int, object>
+     * @return list<object>
      */
     public function middleware(): array
     {
-        $maxJobRuntime = array_sum($this->backoff) + count($this->backoff) * 60;
         return [
-            // ensure no two workers are picking up the same event at the same time
-            (new WithoutOverlapping($this->tenantId))->expireAfter($maxJobRuntime)
+            (new WithoutOverlapping($this->tenantId))
+                ->dontRelease()
+                ->expireAfter(self::LOCK_SECONDS),
         ];
     }
 
@@ -63,6 +73,11 @@ class ImportSchoolForTenant implements ShouldQueue
         if ($tenant === null) {
             return;
         }
+
+        Log::info('IdP: school import starting', [
+            'tenant' => $tenant->instance_code,
+            'attempt' => $this->attempts(),
+        ]);
 
         $tenant->run(fn () => $import->run($tenant));
 
