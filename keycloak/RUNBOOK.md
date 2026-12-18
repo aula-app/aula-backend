@@ -63,7 +63,7 @@ Maven in stage 1, so no JDK is needed on the host, only Docker.
 
 ```bash
 cd /opt/keycloak/idp-error-authenticator
-sudo docker build -t aula-keycloak:26.6.1 .
+sudo docker build -t aula-keycloak:26.8.3 .
 ```
 
 Expect this line during `kc.sh build`, which is what proves the provider was picked up:
@@ -82,7 +82,7 @@ test rather than a blind bump.
 
 ```bash
 cd /opt/keycloak
-sudo sed -i "s|image: quay.io/keycloak/keycloak:26.5.5|image: aula-keycloak:26.6.1|" docker-compose.yml
+sudo sed -i "s|image: aula-keycloak:26.6.1|image: aula-keycloak:26.8.3|" docker-compose.yml
 sudo docker compose up -d keycloak
 ```
 
@@ -96,7 +96,7 @@ sudo docker ps --format "{{.Names}}\t{{.Image}}\t{{.Status}}" | grep keycloak
 sudo docker logs keycloak-keycloak-1 2>&1 | grep -iE "started|error|fatal|aula-idp" | tail
 ```
 
-Want: `Keycloak 26.6.1 … started`, the `aula-idp-error-handler` line, no errors.
+Want: `Keycloak 26.8.3 … started`, the `aula-idp-error-handler` line, no errors.
 
 From anywhere:
 
@@ -354,7 +354,7 @@ reload:
 docker run --rm -p 8089:8080 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
   -v "$PWD/keycloak/idp-error-authenticator/themes/aula:/opt/keycloak/themes/aula:ro" \
-  quay.io/keycloak/keycloak:26.6.1 start-dev --http-relative-path=/auth \
+  quay.io/keycloak/keycloak:26.8.3 start-dev --http-relative-path=/auth \
   --spi-theme-static-max-age=-1 --spi-theme-cache-themes=false --spi-theme-cache-templates=false
 ```
 

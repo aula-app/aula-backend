@@ -13,7 +13,7 @@ This document covers how the Keycloak instance at `sso.aula.de` is set up and ho
 > **Minimum Keycloak version: 26.6.1.** Below this, cancelling login at a brokered IdP
 > (`error=access_denied`) triggers an infinite redirect loop back into the IdP when
 > `kc_idp_hint` is used ([keycloak#47955](https://github.com/keycloak/keycloak/issues/47955)).
-> Pin an explicit tag (e.g. `quay.io/keycloak/keycloak:26.6.1`) rather than `latest`.
+> Pin an explicit tag (e.g. `quay.io/keycloak/keycloak:26.8.3`) rather than `latest`.
 
 ---
 

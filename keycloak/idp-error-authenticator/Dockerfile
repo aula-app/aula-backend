@@ -6,7 +6,7 @@
 #
 # Build (context = this directory):
 #   docker build -f keycloak/idp-error-authenticator/Dockerfile \
-#     -t aula-keycloak:26.6.1 keycloak/idp-error-authenticator
+#     -t aula-keycloak:26.8.3 keycloak/idp-error-authenticator
 #
 # Keep both tags below in sync with the Keycloak version you deploy to.
 
@@ -18,7 +18,7 @@ COPY src ./src
 RUN mvn -B -q clean package
 
 # ---- Stage 2: Keycloak image with the provider ----
-FROM quay.io/keycloak/keycloak:26.6.1
+FROM quay.io/keycloak/keycloak:26.8.3
 COPY --chown=keycloak:keycloak --chmod=644 --from=build \
   /build/target/aula-idp-error-authenticator.jar /opt/keycloak/providers/
 
