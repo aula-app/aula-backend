@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Auth\AccessTokenRevocation;
 use App\Enums\UserLevel;
 use App\Enums\UserStatus;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -56,6 +57,18 @@ class LegacyUser extends Model implements Authenticatable, OAuthenticatable
         'last_update' => 'datetime',
         'last_login' => 'datetime',
     ];
+
+    /**
+     * Writes that bypass the model, DB::table() ones, revoke on their own.
+     */
+    protected static function booted(): void
+    {
+        static::updated(function (self $user): void {
+            if ($user->wasChanged(AccessTokenRevocation::CLAIM_COLUMNS)) {
+                AccessTokenRevocation::forUser($user->id);
+            }
+        });
+    }
 
     /**
      * Build an unsaved user from SSO claims. Caller is responsible for ->save().

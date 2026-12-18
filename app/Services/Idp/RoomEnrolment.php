@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Idp;
 
+use App\Auth\AccessTokenRevocation;
 use App\Services\Idp\Dto\IdpGroupRef;
 use Illuminate\Support\Facades\DB;
 
@@ -252,6 +253,8 @@ final class RoomEnrolment
         if ($written === 0) {
             throw new RoomRoleNotWritten($userId, $roomHashId);
         }
+
+        AccessTokenRevocation::forUser($userId);
     }
 
     /**

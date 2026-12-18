@@ -472,6 +472,20 @@ class Room
   }// end function
 
 
+  /**
+   * Bulk form of User::revokeOAuthTokens.
+   */
+  private function revokeOAuthTokensOfUsers($user_ids)
+  {
+    $user_ids = array_map('intval', $user_ids);
+    if (count($user_ids) < 1) {
+      return;
+    }
+
+    $this->db->query('UPDATE oauth_access_tokens SET revoked = 1 WHERE revoked = 0 AND user_id IN (' . implode(',', $user_ids) . ')');
+    $this->db->execute();
+  }
+
   public function deleteRoomDelegations($room_id)
   {
     // deletes all delegations in a specified room
@@ -797,12 +811,18 @@ class Room
       $this->deleteRoomDelegations($room_id);
 
       // remove roles from users in the deleted room
-      $stmt = $this->db->query($remove_roles_in_room_query);
-      $this->db->bind(':room_hash_id', $room_hash_id);
-
       $err = false;
       try {
+        // roles is a token claim, read who loses one before it is gone
+        $this->db->query("SELECT id FROM au_users_basedata WHERE JSON_SEARCH(roles, 'one', :room_hash_id, NULL, '$[*].room') IS NOT NULL");
+        $this->db->bind(':room_hash_id', $room_hash_id);
+        $user_ids = array_column($this->db->resultSet(), 'id');
+
+        $stmt = $this->db->query($remove_roles_in_room_query);
+        $this->db->bind(':room_hash_id', $room_hash_id);
         $action = $this->db->execute(); // do the query
+
+        $this->revokeOAuthTokensOfUsers($user_ids);
       } catch (Exception $e) {
         $err = true;
       }

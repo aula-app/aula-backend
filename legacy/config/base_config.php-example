@@ -24,6 +24,8 @@ $email_host = "CHANGE_ME";
 $email_username = "CHANGE_ME";
 $email_password = "CHANGE_ME";
 $email_port = "CHANGE_ME";
+// mails sent per cron run (one run per minute), keep it under the provider's hourly limit
+$email_max_per_run = 7;
 
 $email_address = "CHANGE_ME";
 $email_from = "CHANGE_ME";
