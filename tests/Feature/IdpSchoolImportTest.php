@@ -8,9 +8,11 @@ use App\Enums\UserStatus;
 use App\Jobs\ImportSchoolForTenant;
 use App\Models\LegacyUser;
 use App\Models\Tenant;
+use App\Services\Idp\RoomEnrolment;
 use App\Services\Idp\SchoolImport;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -225,6 +227,82 @@ class IdpSchoolImportTest extends TestCase
         $this->assertSame(SchoolImport::STATUS_COMPLETED, $tenant->idp_import_status);
     }
 
+    public function test_enrolment_survives_the_membership_appearing_after_it_was_read(): void
+    {
+        self::$testTenant->run(function () {
+            $room = $this->app->make(RoomEnrolment::class)->upsertRoom('group-race', 'Klasse Race');
+            $user = new LegacyUser;
+            $user->idp_user_id = 'person-race';
+            $user->username = 'import.race';
+            $user->hash_id = md5('person-race');
+            $user->displayname = 'Race';
+            $user->save();
+
+            // A second writer wins between the read and the write.
+            $injected = false;
+            $writes = [];
+            DB::connection()->listen(function ($query) use (&$injected, &$writes, $room, $user) {
+                if (str_starts_with($query->sql, 'insert into `au_rel_rooms_users`')) {
+                    $writes[] = $query->sql;
+                }
+
+                if ($injected || ! str_starts_with($query->sql, 'select `status` from `au_rel_rooms_users`')) {
+                    return;
+                }
+
+                $injected = true;
+                DB::table('au_rel_rooms_users')->insert([
+                    'room_id' => $room['id'], 'user_id' => $user->id, 'status' => 3, 'updater_id' => 0,
+                ]);
+                $writes = [];
+            });
+
+            $this->app->make(RoomEnrolment::class)->enrol($user->id, $room['id'], $room['hash_id'], 20);
+
+            $this->assertTrue($injected);
+            $this->assertCount(1, $writes);
+            $this->assertStringContainsString('on duplicate key update', $writes[0]);
+            $this->assertSame(1, (int) DB::table('au_rel_rooms_users')
+                ->where('room_id', $room['id'])->where('user_id', $user->id)->value('status'));
+        });
+    }
+
+    public function test_a_second_delivery_does_not_run_beside_an_import_in_progress(): void
+    {
+        $this->seedSchool();
+        Tenant::where('id', self::$testTenant->id)->update(['idp_import_status' => SchoolImport::STATUS_PENDING]);
+
+        $job = new ImportSchoolForTenant(self::$testTenant->id);
+        $overlap = $job->middleware()[0];
+        $this->assertInstanceOf(WithoutOverlapping::class, $overlap);
+
+        $running = Cache::lock($overlap->getLockKey($job), 60);
+        $this->assertTrue($running->get());
+
+        try {
+            ImportSchoolForTenant::dispatch(self::$testTenant->id);
+
+            $this->assertSame(SchoolImport::STATUS_PENDING, self::$testTenant->fresh()->idp_import_status);
+        } finally {
+            $running->release();
+        }
+
+        ImportSchoolForTenant::dispatch(self::$testTenant->id);
+
+        $this->assertSame(SchoolImport::STATUS_COMPLETED, self::$testTenant->fresh()->idp_import_status);
+    }
+
+    public function test_the_queue_does_not_redeliver_an_import_that_is_still_inside_its_timeout(): void
+    {
+        $job = new ImportSchoolForTenant(self::$testTenant->id);
+
+        $this->assertGreaterThan(0, $job->timeout);
+        $this->assertGreaterThan($job->timeout, config('queue.connections.database.retry_after'));
+        // A killed worker cannot release its lock, so it has to lapse before the retry.
+        $this->assertGreaterThan($job->timeout, $job->middleware()[0]->expiresAfter);
+        $this->assertLessThan(config('queue.connections.database.retry_after'), $job->middleware()[0]->expiresAfter);
+    }
+
     public function test_a_migration_whose_import_gave_up_goes_back_to_the_review(): void
     {
         Tenant::where('id', self::$testTenant->id)
@@ -292,7 +370,7 @@ class IdpSchoolImportTest extends TestCase
         // The account bootstrapIdpTenant() claimed is a TEACHER to the
         // directory and UserLevel::Admin in aula.
         $adminId = (int) self::$testTenant->run(function () {
-            $u = new LegacyUser();
+            $u = new LegacyUser;
             $u->username = 'import.admin';
             $u->displayname = 'Import Admin';
             $u->idp_user_id = 'person-teacher';
