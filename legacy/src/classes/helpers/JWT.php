@@ -37,7 +37,16 @@ class JWT
     $this->crypt = $crypt;
     $this->syslog = $syslog;
     $this->user = new User($db, $crypt, $syslog);
-    $this->oauth_public_key_path = $oauth_public_key_path ?? __DIR__ . '/../../../config/oauth-public.key';
+    if ($oauth_public_key_path) {
+      // JwtPassportTokenTest
+      $this->oauth_public_key_path = $oauth_public_key_path;
+    } elseif (file_exists(__DIR__ . '/../../../storage/oauth-public.key')) {
+      // provided by frontend docker-compose
+      $this->oauth_public_key_path = __DIR__ . '/../../../storage/oauth-public.key';
+    } else {
+      // legacy default
+      $this->oauth_public_key_path = __DIR__ . '/../../../config/oauth-public.key';
+    }
   }
 
   public function gen_jwt($user): string

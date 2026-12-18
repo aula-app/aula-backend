@@ -51,24 +51,22 @@ function createTenantForImportTest(array $attrs = []): Tenant
     });
 }
 
-function cleanupImportedTenant(string $instanceCode): void
+function cleanupTenant(string $instanceCode): void
 {
-    $tenant = Tenant::firstWhere('instance_code', $instanceCode);
-    if (! $tenant) {
-        return;
-    }
+    $tenants = Tenant::where('instance_code', $instanceCode)->get();
+    foreach ($tenants as $tenant) {
+        $dbName  = $tenant->getInternal('db_name');
+        $dbUser  = $tenant->getInternal('db_username');
 
-    $dbName  = $tenant->getInternal('db_name');
-    $dbUser  = $tenant->getInternal('db_username');
+        if ($dbName) {
+            DB::statement("DROP DATABASE IF EXISTS `{$dbName}`");
+        }
+        if ($dbUser) {
+            DB::statement("DROP USER IF EXISTS `{$dbUser}`@`%`");
+        }
 
-    if ($dbName) {
-        DB::statement("DROP DATABASE IF EXISTS `{$dbName}`");
+        $tenant->withoutEvents(fn () => $tenant->forceDelete());
     }
-    if ($dbUser) {
-        DB::statement("DROP USER IF EXISTS `{$dbUser}`@`%`");
-    }
-
-    $tenant->withoutEvents(fn () => $tenant->forceDelete());
 }
 
 it('fails when the archive file does not exist', function () {
@@ -84,7 +82,7 @@ it('fails when instance code format is invalid', function () {
 });
 
 it('fails when a tenant with the same instance code already exists', function () {
-    $tenant = createTenantForImportTest([
+    createTenantForImportTest([
         'name'            => 'Existing School',
         'instance_code'   => 'IMP01',
         'jwt_key'         => 'key',
@@ -102,11 +100,12 @@ it('fails when a tenant with the same instance code already exists', function ()
     $this->artisan('tenant:import', ['file' => $archive, '--force' => true])->assertFailed();
 
     unlink($archive);
-    $tenant->withoutEvents(fn () => $tenant->forceDelete());
+    cleanupTenant('IMP01');
 });
 
 it('fails when a tenant with the same name already exists', function () {
-    $tenant = createTenantForImportTest([
+    cleanupTenant('OTH01');
+    createTenantForImportTest([
         'name'            => 'Import School',
         'instance_code'   => 'OTH01',
         'jwt_key'         => 'key',
@@ -124,10 +123,11 @@ it('fails when a tenant with the same name already exists', function () {
     $this->artisan('tenant:import', ['file' => $archive, '--force' => true])->assertFailed();
 
     unlink($archive);
-    $tenant->withoutEvents(fn () => $tenant->forceDelete());
+    cleanupTenant('OTH01');
 });
 
 it('imports a tenant and creates the database and user', function () {
+    cleanupTenant('IMP01');
     $archive = makeTenantArchive();
 
     Process::fake(["'mysql'*" => Process::result()]);
@@ -152,7 +152,7 @@ it('imports a tenant and creates the database and user', function () {
     expect($userExists)->toBe(1);
 
     unlink($archive);
-    cleanupImportedTenant('IMP01');
+    cleanupTenant('IMP01');
 });
 
 it('accepts SINGLE as a valid instance code', function () {
@@ -165,7 +165,7 @@ it('accepts SINGLE as a valid instance code', function () {
     expect(Tenant::firstWhere('instance_code', 'SINGLE'))->not->toBeNull();
 
     unlink($archive);
-    cleanupImportedTenant('SINGLE');
+    cleanupTenant('SINGLE');
 });
 
 it('overrides instance code and name via options', function () {
@@ -183,7 +183,7 @@ it('overrides instance code and name via options', function () {
     expect(Tenant::firstWhere('instance_code', 'OVR01'))->not->toBeNull();
 
     unlink($archive);
-    cleanupImportedTenant('OVR01');
+    cleanupTenant('OVR01');
 });
 
 it('fails when mysql import fails', function () {
@@ -194,5 +194,5 @@ it('fails when mysql import fails', function () {
     $this->artisan('tenant:import', ['file' => $archive, '--force' => true])->assertFailed();
 
     unlink($archive);
-    cleanupImportedTenant('FAIL1');
+    cleanupTenant('FAIL1');
 });

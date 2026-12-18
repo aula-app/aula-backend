@@ -17,7 +17,12 @@ Thank you for your interest. See contribution guidelines at [`CONTRIBUTION.md`](
 
 ## Development
 
-### Running
+### Running Backend and Frontend
+
+Clone aula Frontend next to Backend, and follow
+[Frontend's GETSTARTED.md](https://github.com/aula-app/aula-frontend/blob/main/docs/GETSTARTED.md).
+
+### Running Backend standalone
 
 Requirements:
 
@@ -27,6 +32,7 @@ First time setup:
 
 ```bash
 # Copy example configs for legacy
+# FIXME: at this point the passport keys don't exist yet
 make prepare-legacy-local
 
 cp .env.example .env
