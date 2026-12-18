@@ -32,6 +32,7 @@ First time setup:
 
 ```bash
 # Copy example configs for legacy
+# FIXME: at this point the passport keys don't exist yet
 make prepare-legacy-local
 
 cp .env.example .env
