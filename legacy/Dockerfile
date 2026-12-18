@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM debian:trixie
 
 # Environment variables
 ENV PROJECT_PATH=/var/www/html \
@@ -6,7 +6,7 @@ ENV PROJECT_PATH=/var/www/html \
   APACHE_RUN_USER=www-data \
   APACHE_RUN_GROUP=www-data \
   APACHE_LOCK_DIR=/var/lock/apache2 \
-  PHP_INI=/etc/php/8.3/apache2/php.ini \
+  PHP_INI=/etc/php/8.4/apache2/php.ini \
   TERM=xterm
 EXPOSE 80
 WORKDIR $PROJECT_PATH
@@ -16,16 +16,15 @@ USER root
 # prevent autoloading xdebug
 RUN set -eux; apt update -q && \
   apt install -yqq curl cron gosu \
-    apache2 libapache2-mod-php php8.3 \
-    memcached libmemcached-tools php-cli php-memcached php8.3-memcached \
+    apache2 libapache2-mod-php php8.4 \
+    memcached libmemcached-tools php-cli php-memcached php8.4-memcached \
     php-mysql default-mysql-client \
-    php8.3-bcmath php8.3-curl php8.3-dom php8.3-mbstring php8.3-intl \
-    php8.3-xdebug \
+    php8.4-curl php8.4-mbstring php8.4-intl \
+    php8.4-xdebug \
     sendmail libphp-phpmailer php-mail && \
-  apt purge -yq patch software-properties-common && \
   apt autoremove -yqq && \
   apt clean && \
-  rm /etc/php/8.3/cli/conf.d/20-xdebug.ini /etc/php/8.3/apache2/conf.d/20-xdebug.ini && \
+  rm /etc/php/8.4/cli/conf.d/20-xdebug.ini /etc/php/8.4/apache2/conf.d/20-xdebug.ini && \
   rm -rf /var/cache/apt/* /var/lib/apt/lists/*
 
 # Apache mods & conf (logs should be forwarded to stdout & stderr for docker; ServerName fqdn)
