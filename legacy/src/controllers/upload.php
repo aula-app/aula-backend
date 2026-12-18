@@ -24,7 +24,7 @@ $check_jwt = $jwt->check_jwt();
 
 header('Content-Type: application/json; charset=utf-8');
 
-if ($check_jwt) {
+if (!!$check_jwt && $check_jwt["success"]) {
   $file_type = $_POST['fileType'];
 
   try {
@@ -94,4 +94,7 @@ if ($check_jwt) {
   } catch (RuntimeException $e) {
     echo $e->getMessage();
   }
+} else {
+  http_response_code(401);
+  echo json_encode(['success' => false, 'error' => $check_jwt ? $check_jwt["error"] : 'JWT token is invalid']);
 }

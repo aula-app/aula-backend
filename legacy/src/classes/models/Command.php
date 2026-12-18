@@ -59,7 +59,7 @@ class Command
      * @return mixed commands list (associative array) with commands that are due right now
      */
     try {
-      $this->db->query('SELECT * FROM au_commands WHERE active = 1 AND date_start <= NOW()');
+      $this->db->query('SELECT * FROM au_commands WHERE active = 1 AND date_start <= NOW() ORDER BY date_start, id');
       return $this->responseBuilder->success($this->db->resultSet());
     } catch (Throwable $e) {
       error_log("getDueCommands ERROR {$e->getMessage()}");
@@ -320,6 +320,26 @@ class Command
     }
   }// end function
 
+  public const MAX_RETRY_AGE_SECONDS = 2 * 24 * 60 * 60;
+
+  /**
+   * Postpones the command by twice its age. Deactivates it once it is older than MAX_RETRY_AGE_SECONDS.
+   * The age is computed in SQL, PHP and the database can run in different timezones.
+   */
+  public function backoffCommand(array $command): void
+  {
+    $this->db->query(<<<EOD
+      UPDATE {$this->db->au_commands}
+      SET
+        active = IF(TIMESTAMPDIFF(SECOND, created, NOW()) > :max_age, 0, active),
+        date_start = NOW() + INTERVAL GREATEST(1, 2 * TIMESTAMPDIFF(SECOND, created, NOW())) SECOND,
+        last_update = NOW()
+      WHERE id = :command_id
+    EOD);
+    $this->db->bind(':max_age', self::MAX_RETRY_AGE_SECONDS);
+    $this->db->bind(':command_id', intval($command['id']));
+    $this->db->execute();
+  }
 
   public function deleteCommand($command_id, $updater_id = 0)
   {
