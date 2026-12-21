@@ -10,7 +10,7 @@ mkdir -p ./config && \
 if [[ "$APP_ENV" == "local" ]]; then
   # add our local user to apache run group so we can live edit files
   TARGET_USER_NAME=$(ls -l ./config/base_config.php | awk '{ print $3 }')
-  usermod -aG $APACHE_RUN_GROUP $TARGET_USER_NAME
+  usermod -aG $APACHE_RUN_GROUP $TARGET_USER_NAME || useradd -G $APACHE_RUN_GROUP -u $TARGET_USER_NAME local
   chown -R $APACHE_RUN_USER:$APACHE_RUN_GROUP ./errors
   chown -R $APACHE_RUN_USER:$APACHE_RUN_GROUP ./files
   chown -R $APACHE_RUN_USER:$APACHE_RUN_GROUP ./config/oauth-public.key
