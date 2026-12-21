@@ -1152,9 +1152,9 @@ class User
 
     if (empty($errors)) {
       $this->syslog->addSystemEvent(0, "Imported CSV users " . json_encode($csvUsers), 0, "", 1);
-      $this->addChangePasswordForUpdateAndScheduleSendEmail(array_filter($addedUsers, function ($user) {
+      $this->addChangePasswordForUpdateAndScheduleSendEmail(array_values(array_filter($addedUsers, function ($user) {
         return $user['email'] != null;
-      }), $updater_id, $send_emails_at);
+      })), $updater_id, $send_emails_at);
       $this->db->commitTransaction();
 
       // @TODO: nikola - return response with warnings and data
