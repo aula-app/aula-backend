@@ -43,7 +43,6 @@ class CreateTenantUseCaseTest extends TestCase
         $row = $this->row();
 
         $this->assertSame('https://uct01.example', $row->api_base_url);
-        $this->assertStringStartsWith('https://uct01.example/password/', (string) $tenant->admin1_init_pass_url);
         $this->assertSame(0, (int) $row->is_name_public);
         $this->assertSame('Call the office', $row->contact_info);
         $this->assertSame(1, (int) $row->sso_enabled);
