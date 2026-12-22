@@ -833,6 +833,29 @@ class AddAllCSVTest extends TestCase
         );
     }
 
+    public function test_addAllCSV_schedules_only_users_with_email_after_a_blank_address(): void
+    {
+        $users = $this->generateRandomUsers(2);
+        $users[0]['email'] = '';
+        $rooms = $this->createTestRooms(1);
+
+        $result = $this->user->addAllCSV($this->usersToCSV($users), array_column($rooms, 'hash_id'));
+        $ids = $this->getUserIdsByUsernames(array_column($users, 'username'));
+        $this->createdUserIds = array_merge($this->createdUserIds, array_values($ids));
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(2, $ids);
+        $stmt = $this->db->prepareStatement(
+            "SELECT target_id, parameters FROM {$this->db->au_commands}
+             WHERE target_id IN (?, ?) AND cmd_id = 11 AND command = 'sendEmail'"
+        );
+        $stmt->execute(array_values($ids));
+        $commands = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $commands);
+        $this->assertSame($ids[$users[1]['username']], (int) $commands[0]['target_id']);
+        $this->assertStringContainsString($users[1]['email'], $commands[0]['parameters']);
+    }
+
     /**
      * Test that scheduled emails for future times are created (not sent immediately)
      */
