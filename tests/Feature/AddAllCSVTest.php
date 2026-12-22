@@ -920,15 +920,9 @@ class AddAllCSVTest extends TestCase
         $roomHashIds = array_column($rooms, 'hash_id');
 
         $uniqueId = time() . '_' . Str::random(16);
-        $users = [
-            [
-                'realname' => "Past Email User {$uniqueId}",
-                'displayname' => "Past User",
-                'username' => "past_email_{$uniqueId}",
-                'email' => "past_email_{$uniqueId}@test.local",
-                'about_me' => "Test user for past email",
-            ],
-        ];
+        $users = $this->generateRandomUsers(33);
+        $users[2]['email'] = 'this_is_not_a_valid_email';
+        $users[0]['email'] = '';
         $csv = $this->usersToCSV($users);
 
         // Schedule emails for 1 hour in the past
@@ -937,47 +931,41 @@ class AddAllCSVTest extends TestCase
         // Act
         $result = $this->user->addAllCSV($csv, $roomHashIds, 20, 0, ';', $pastTime);
 
-        // Track for cleanup
-        $usernames = array_column($users, 'username');
-        $userIds = $this->getUserIdsByUsernames($usernames);
-        $this->createdUserIds = array_merge($this->createdUserIds, array_values($userIds));
-
         // Assert
         $this->assertTrue($result['success'], 'Import should succeed');
 
-        $this->assertNotEmpty($userIds, 'User should be created');
-        $userId = array_values($userIds)[0];
+        // Check that user was created and track for cleanup
+        $usernames = array_column($users, 'username');
+        $userIds = array_values($this->getUserIdsByUsernames($usernames));
+        $this->assertNotEmpty($userIds, 'Users should be created');
 
-        // Check that user was created
+        $this->createdUserIds = array_merge($this->createdUserIds, $userIds);
+
+        // Check au_change_password table for the users
+        $placeholders = implode(',', array_fill(0, count($userIds), '?'));
         $stmt = $this->db->prepareStatement(
-            "SELECT * FROM {$this->db->au_users_basedata} WHERE username = :username"
+            "SELECT * FROM au_change_password WHERE user_id IN ({$placeholders})"
         );
-        $stmt->execute([':username' => $users[0]['username']]);
-        $dbUser = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $stmt->execute($userIds);
+        $changePassword = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
-        $this->assertNotFalse($dbUser, 'User should be created');
-
-        // Check au_change_password table for the user
-        $stmt = $this->db->prepareStatement(
-            "SELECT * FROM au_change_password WHERE user_id = :user_id"
-        );
-        $stmt->execute([':user_id' => $userId]);
-        $changePassword = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        $this->assertNotFalse($changePassword, 'Password change record should be created');
+        $this->assertNotEmpty($changePassword, 'Password change records should be created');
+        $this->assertEquals(count($changePassword), 31, 'Password change records should be created only the users with emails');
 
         // Check au_commands table - command should exist with past date_start
         // (the scheduler will execute it immediately since date_start is in the past)
         $stmt = $this->db->prepareStatement(
             "SELECT * FROM {$this->db->au_commands}
-             WHERE target_id = :user_id
+             WHERE target_id IN ({$placeholders})
              AND cmd_id = 11
              AND command = 'sendEmail'"
         );
-        $stmt->execute([':user_id' => $userId]);
-        $command = $stmt->fetch(\PDO::FETCH_ASSOC);
+        $stmt->execute($userIds);
+        $commands = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
-        $this->assertNotFalse($command, 'Email command should be created in au_commands');
+        $this->assertNotFalse($commands, 'Email commands should be created in au_commands');
+        $this->assertEquals(count($commands), 31, 'Email commands should be created in au_commands only the users with emails');
+        $command = $commands[0];
         $this->assertEquals($pastTime, $command['date_start'], 'Command date_start should be the past time');
         $this->assertEquals(1, $command['active'], 'Command should be active');
         $this->assertEquals(0, $command['status'], 'Command status should be 0 (pending execution by scheduler)');
