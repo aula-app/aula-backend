@@ -147,8 +147,8 @@ class JWT
 
   /**
    * State of a BE.v2 access token whose signature is already verified.
-   * "refresh_token" tells the client to run the OAuth refresh grant.
-   * Outdated claims are not detected here: whatever changes them revokes
+   * Returning "error":"refresh_token" tells the client to run the OAuth refresh grant.
+   * Outdated claims are not detected here: wherever we change the claims, there we need to revoke
    * the user's tokens, see User::revokeOAuthTokens.
    */
   private function check_oauth_token($p)
