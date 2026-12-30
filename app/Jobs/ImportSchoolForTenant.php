@@ -10,6 +10,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -32,7 +33,15 @@ class ImportSchoolForTenant implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /** Below `retry_after` of the queue connection, see config/queue.php. */
+    public const int TIMEOUT_SECONDS = 900;
+
+    /** Between TIMEOUT_SECONDS and `retry_after`: a killed worker cannot release its lock. */
+    public const int LOCK_SECONDS = 930;
+
     public int $tries = 3;
+
+    public int $timeout = self::TIMEOUT_SECONDS;
 
     /** @var list<int> */
     public array $backoff = [30, 120];
@@ -41,6 +50,22 @@ class ImportSchoolForTenant implements ShouldQueue
         public readonly string $tenantId,
     ) {}
 
+    /**
+     * One import per tenant at a time. A delivery that finds one running is
+     * dropped, not released: the running import covers it, and a release would
+     * spend an attempt and end in failed().
+     *
+     * @return list<object>
+     */
+    public function middleware(): array
+    {
+        return [
+            (new WithoutOverlapping($this->tenantId))
+                ->dontRelease()
+                ->expireAfter(self::LOCK_SECONDS),
+        ];
+    }
+
     public function handle(SchoolImport $import): void
     {
         $tenant = Tenant::find($this->tenantId);
@@ -48,6 +73,11 @@ class ImportSchoolForTenant implements ShouldQueue
         if ($tenant === null) {
             return;
         }
+
+        Log::info('IdP: school import starting', [
+            'tenant' => $tenant->instance_code,
+            'attempt' => $this->attempts(),
+        ]);
 
         $tenant->run(fn () => $import->run($tenant));
 

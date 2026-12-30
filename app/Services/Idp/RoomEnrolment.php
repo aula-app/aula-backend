@@ -306,9 +306,18 @@ final class RoomEnrolment
             return;
         }
 
-        DB::table('au_rel_rooms_users')->updateOrInsert(
-            ['room_id' => $roomId, 'user_id' => $userId],
-            ['status' => self::STATUS_ACTIVE, 'last_update' => now(), 'updater_id' => 0],
+        // One statement: updateOrInsert() reads then inserts, and a concurrent
+        // writer between the two raises a duplicate key.
+        DB::table('au_rel_rooms_users')->upsert(
+            [[
+                'room_id' => $roomId,
+                'user_id' => $userId,
+                'status' => self::STATUS_ACTIVE,
+                'last_update' => now(),
+                'updater_id' => 0,
+            ]],
+            ['room_id', 'user_id'],
+            ['status', 'last_update', 'updater_id'],
         );
     }
 
