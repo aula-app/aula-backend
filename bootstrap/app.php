@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Stancl\Tenancy\Exceptions\TenantCouldNotBeIdentifiedByRequestDataException;
 
@@ -17,6 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
         //   basically, routes/tenant/api/v2/aula.php
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // run CORS before everything else
+        $middleware->prepend(HandleCors::class);
+
         $middleware->trustProxies(at: [
             '172.0.0.0/8',
             '192.168.0.0/16',
